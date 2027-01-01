@@ -69,11 +69,39 @@ bool u2f_data_check(bool cert_only) {
     return state;
 }
 
+/* The stock Flipper Zero attestation key is encrypted with the Flipper factory key,
+ * which Kiisu boards don't have. Such a key decrypts to garbage, so it is never usable here. */
+static bool u2f_data_cert_key_is_stock(Storage* fs_api) {
+    bool is_stock = false;
+    FlipperFormat* flipper_format = flipper_format_file_alloc(fs_api);
+    FuriString* filetype = furi_string_alloc();
+    uint32_t version = 0;
+    uint32_t cert_type = 0;
+
+    if(flipper_format_file_open_existing(flipper_format, U2F_CERT_KEY_FILE) &&
+       flipper_format_read_header(flipper_format, filetype, &version) &&
+       strcmp(furi_string_get_cstr(filetype), U2F_CERT_KEY_FILE_TYPE) == 0 &&
+       version == U2F_CERT_KEY_VERSION &&
+       flipper_format_read_uint32(flipper_format, "Type", &cert_type, 1)) {
+        is_stock = cert_type == U2F_CERT_STOCK;
+    }
+
+    furi_string_free(filetype);
+    flipper_format_free(flipper_format);
+    return is_stock;
+}
+
 bool u2f_data_cert_generate_if_missing(void) {
     Storage* fs_api = furi_record_open(RECORD_STORAGE);
 
     bool need_cert = !storage_file_exists(fs_api, U2F_CERT_FILE);
     bool need_key = !storage_file_exists(fs_api, U2F_CERT_KEY_FILE);
+
+    if(!need_key && u2f_data_cert_key_is_stock(fs_api)) {
+        FURI_LOG_W(TAG, "Replacing the stock certificate, it cannot be used on this device");
+        need_cert = true;
+        need_key = true;
+    }
 
     if(!need_cert && !need_key) {
         furi_record_close(RECORD_STORAGE);
